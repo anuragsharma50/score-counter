@@ -25,11 +25,12 @@ function useSpeechRecognition(onResult: (transcript: string) => void) {
     recognition.lang = "en-US";
 
     recognition.onresult = (event: SpeechRecognitionEvent) => {
-      const transcript = Array.from(event.results)
-        .map((r) => r[0].transcript)
-        .join(" ")
-        .toLowerCase()
-        .trim();
+      // Use only the latest result; in continuous mode results accumulate
+      // and we must not re-process old utterances (e.g. "team red" from earlier).
+      const lastResultIndex = event.results.length - 1;
+      const lastResult = event.results[lastResultIndex];
+      if (!lastResult || !lastResult.isFinal) return;
+      const transcript = lastResult[0].transcript.toLowerCase().trim();
       if (transcript) onResultRef.current(transcript);
     };
 
@@ -64,6 +65,18 @@ export default function Home() {
   const [roundHistory, setRoundHistory] = useState<RoundWinner[]>([]);
   const lastAnnouncedRef = useRef<string>("0:0");
   const isInitialMount = useRef(true);
+  const lastNextRoundAtRef = useRef<number>(0);
+  const lastNextRoundTranscriptRef = useRef<string>("");
+  const NEXT_ROUND_DEBOUNCE_MS = 2500;
+
+  // Refs so "next round" can read current values once and do a single state update
+  // (avoids Strict Mode double-invoke and multiple speech events adding duplicates)
+  const redScoreRef = useRef(redScore);
+  const blueScoreRef = useRef(blueScore);
+  const roundHistoryRef = useRef(roundHistory);
+  redScoreRef.current = redScore;
+  blueScoreRef.current = blueScore;
+  roundHistoryRef.current = roundHistory;
 
   const handleScoreUpdate = useCallback((red: number, blue: number) => {
     const key = `${red}:${blue}`;
@@ -101,16 +114,22 @@ export default function Home() {
       return;
     }
     if (t.includes("next round")) {
-      setRedScore((r) => {
-        setBlueScore((b) => {
-          const winner: RoundWinner = r > b ? "red" : b > r ? "blue" : "red";
-          if (r !== b) {
-            setRoundHistory((h) => [...h, winner]);
-          }
-          return 0;
-        });
-        return 0;
-      });
+      const now = Date.now();
+      // Ignore duplicate "next round" (same phrase or within debounce window)
+      if (t === lastNextRoundTranscriptRef.current && now - lastNextRoundAtRef.current < NEXT_ROUND_DEBOUNCE_MS) return;
+      if (now - lastNextRoundAtRef.current < NEXT_ROUND_DEBOUNCE_MS) return;
+      lastNextRoundAtRef.current = now;
+      lastNextRoundTranscriptRef.current = t;
+
+      const r = redScoreRef.current;
+      const b = blueScoreRef.current;
+      const prevHistory = roundHistoryRef.current;
+      const winner: RoundWinner = r > b ? "red" : b > r ? "blue" : "red";
+      const newHistory = r !== b ? [...prevHistory, winner] : prevHistory;
+
+      setRedScore(0);
+      setBlueScore(0);
+      setRoundHistory(newHistory);
     }
   }, []);
 
@@ -121,6 +140,8 @@ export default function Home() {
     setBlueScore(0);
     setRoundHistory([]);
     lastAnnouncedRef.current = "0:0";
+    lastNextRoundAtRef.current = 0;
+    lastNextRoundTranscriptRef.current = "";
     if (typeof window !== "undefined" && window.speechSynthesis) {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance("0:0");
