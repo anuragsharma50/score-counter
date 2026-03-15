@@ -12,13 +12,14 @@ function useSpeechRecognition(onResult: (transcript: string) => void) {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const SpeechRecognitionAPI =
-      (window as unknown as { SpeechRecognition?: typeof SpeechRecognition })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: typeof SpeechRecognition })
-        .webkitSpeechRecognition;
+      typeof SpeechRecognition !== "undefined"
+        ? SpeechRecognition
+        : typeof webkitSpeechRecognition !== "undefined"
+          ? webkitSpeechRecognition
+          : null;
     if (!SpeechRecognitionAPI) return;
 
-    const recognition = new SpeechRecognitionAPI() as SpeechRecognition;
+    const recognition = new SpeechRecognitionAPI();
     recognition.continuous = true;
     recognition.interimResults = false;
     recognition.lang = "en-US";
